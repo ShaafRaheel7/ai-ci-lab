@@ -4,11 +4,14 @@ import pandas as pd
 rng = np.random.default_rng(42)
 n = 600
 
-# Fake build history: 600 past builds, with features describing each change
 df = pd.DataFrame({
     "files_changed": rng.integers(1, 40, n),
     "lines_changed": rng.integers(5, 1500, n),
     "deps_updated": rng.integers(0, 8, n),
+    # NEW: how much slower the tests got vs recent builds (0 = no change)
+    "test_duration_trend": rng.normal(0, 1, n).round(2),
+    # NEW: commits the author made in the last two weeks
+    "author_recent_commits": rng.integers(0, 30, n),
 })
 
 # Failure score: grows with every feature, minus an intercept, plus small noise
@@ -16,14 +19,13 @@ score = (
     0.04 * df["files_changed"]
     + 0.0015 * df["lines_changed"]
     + 0.25 * df["deps_updated"]
-    - 3.2
+    + 0.6 * df["test_duration_trend"]
+    + 0.04 * df["author_recent_commits"]
+    - 3.8
     + rng.normal(0, 0.3, n)
 )
 
-# Sigmoid turns the score into a probability between 0 and 1
 probability = 1 / (1 + np.exp(-score))
-
-# Sample whether each build failed (1) or passed (0)
 df["failed"] = (rng.random(n) < probability).astype(int)
 df.to_csv("ml/build_history.csv", index=False)
 

@@ -4,13 +4,20 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     confusion_matrix,
+    f1_score,
     precision_score,
     recall_score,
     roc_auc_score,
 )
 from sklearn.model_selection import train_test_split
 
-FEATURES = ["files_changed", "lines_changed", "deps_updated"]
+FEATURES = [
+    "files_changed",
+    "lines_changed",
+    "deps_updated",
+    "test_duration_trend",
+    "author_recent_commits",
+]
 df = pd.read_csv("ml/build_history.csv")
 
 X = df[FEATURES]
@@ -25,6 +32,7 @@ models = {
     "forest": RandomForestClassifier(random_state=42),
 }
 
+f1_scores = {}
 for name, model in models.items():
     model.fit(X_train, y_train)
     pred = model.predict(X_test)
@@ -32,12 +40,12 @@ for name, model in models.items():
     precision = precision_score(y_test, pred)
     recall = recall_score(y_test, pred)
     false_alarm = fp / (fp + tn)
-    # ROC-AUC uses probabilities of the "failed" class, not hard predictions
+    f1_scores[name] = f1_score(y_test, pred)
     auc = roc_auc_score(y_test, model.predict_proba(X_test)[:, 1])
     print(f"{name}: precision={precision:.2f} recall={recall:.2f} "
-          f"false_alarm_rate={false_alarm:.2f} roc_auc={auc:.2f}")
+          f"false_alarm_rate={false_alarm:.2f} roc_auc={auc:.2f} "
+          f"f1={f1_scores[name]:.2f}")
 
-# Largest feature importances of the random forest, descending
 forest = models["forest"]
 ranked = sorted(zip(FEATURES, forest.feature_importances_),
                 key=lambda t: t[1], reverse=True)[:3]
@@ -45,5 +53,7 @@ print("Top feature importances (forest):")
 for feature, value in ranked:
     print(f"  {feature}: {value:.3f}")
 
-joblib.dump(models["logreg"], "ml/model.joblib")
-print("saved ml/model.joblib")
+# Save whichever model has the higher F1 score
+best = max(f1_scores, key=f1_scores.get)
+joblib.dump(models[best], "ml/model.joblib")
+print(f"saved ml/model.joblib ({best} has the higher F1)")

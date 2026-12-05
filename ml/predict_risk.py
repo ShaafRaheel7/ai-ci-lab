@@ -5,13 +5,27 @@ import sys
 import joblib
 import pandas as pd
 
-FEATURES = ["files_changed", "lines_changed", "deps_updated"]
+FEATURES = [
+    "files_changed",
+    "lines_changed",
+    "deps_updated",
+    "test_duration_trend",
+    "author_recent_commits",
+]
 
 
 def git(*args):
     return subprocess.run(
         ["git", *args], capture_output=True, text=True, check=True
     ).stdout
+
+
+def author_recent_commits():
+    """Commits by the latest commit's author in the last 14 days."""
+    email = git("log", "-1", "--format=%ae").strip()
+    count = git("rev-list", "--count", "--since=14 days ago",
+                f"--author={email}", "HEAD")
+    return int(count.strip())
 
 
 def diff_features(base):
@@ -29,18 +43,19 @@ def diff_features(base):
         "files_changed": files,
         "lines_changed": lines,
         "deps_updated": deps,
+        # The pipeline can pass the measured trend in; 0 means "no change"
+        "test_duration_trend": float(os.environ.get("TEST_DURATION_TREND", "0")),
+        "author_recent_commits": author_recent_commits(),
     }
 
 
 base = sys.argv[1] if len(sys.argv) > 1 else "origin/main"
 feats = diff_features(base)
 
-# 1. Load the model and get the failure probability
 model = joblib.load("ml/model.joblib")
 X = pd.DataFrame([feats])[FEATURES]
 prob = float(model.predict_proba(X)[0][1])
 
-# 2. Map the probability to a risk level
 if prob < 0.30:
     level = "LOW"
 elif prob < 0.60:
@@ -48,21 +63,26 @@ elif prob < 0.60:
 else:
     level = "HIGH"
 
-# 3. Top 2 reasons: coefficient * feature value, largest first
-contrib = model.coef_[0] * X.iloc[0].values
+# Reasons: weight * value, largest first (forests use feature_importances_)
+if hasattr(model, "coef_"):
+    weights = model.coef_[0]
+else:
+    weights = model.feature_importances_
+contrib = weights * X.iloc[0].values
 ranked = sorted(zip(FEATURES, contrib, X.iloc[0].values),
                 key=lambda t: t[1], reverse=True)
-reasons = [f"{name} = {int(val)}" for name, _, val in ranked[:2]]
+reasons = [f"{name} = {val:g}" for name, _, val in ranked[:2]]
 
 print(f"Build risk: {level} ({prob:.2f})")
 print("Top reasons: " + ", ".join(reasons))
 
-# 4. Write the comment and level files
 comment = (
     f"## Build risk: {level} ({prob:.2f})\n\n"
     f"- Files changed: {feats['files_changed']}\n"
     f"- Lines changed: {feats['lines_changed']}\n"
-    f"- Dependency lines added: {feats['deps_updated']}\n\n"
+    f"- Dependency lines added: {feats['deps_updated']}\n"
+    f"- Test duration trend: {feats['test_duration_trend']:g}\n"
+    f"- Author commits (14 days): {feats['author_recent_commits']}\n\n"
     f"Top reasons: {', '.join(reasons)}\n"
 )
 with open("risk_comment.md", "w") as f:
@@ -70,9 +90,7 @@ with open("risk_comment.md", "w") as f:
 with open("risk_level.txt", "w") as f:
     f.write(level)
 
-# 5. Pass the level to GitHub Actions if running there
 out_file = os.environ.get("GITHUB_OUTPUT")
 if out_file:
     with open(out_file, "a") as f:
         f.write(f"level={level}\n")
-        
