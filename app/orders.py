@@ -19,4 +19,3 @@ def parse_orders(lines):
 def order_total(order):
     """Return qty * price rounded to 2 decimals."""
     return round(order["qty"] * order["price"], 2)
-# tiny change
